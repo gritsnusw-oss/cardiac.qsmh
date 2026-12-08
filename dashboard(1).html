@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>สถิติการเข้าชม</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #f3f5f7; --ink: #17212b; --muted: #5d6b7a; --line: #d9e0e7;
+    --accent: #1f6f8b; --accent-soft: #a9cfdc;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #13181d; --ink: #e6ecf1; --muted: #98a6b4; --line: #2c3641;
+      --accent: #5fb3cf; --accent-soft: #2f6074;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 400 16px/1.6 "IBM Plex Sans Thai", system-ui, sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 20px 64px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: baseline; justify-content: space-between; }
+  h1 { margin: 0; font-size: 1.75rem; font-weight: 600; }
+  h2 { margin: 0 0 12px; font-size: 1.05rem; font-weight: 600; }
+  select {
+    font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px;
+  }
+  select:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  section { border-top: 1px solid var(--line); margin-top: 28px; padding-top: 24px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 16px 48px; margin: 0; }
+  .stats div { min-width: 120px; }
+  .stats dt { color: var(--muted); font-size: .9rem; }
+  .stats dd { margin: 0; font-size: 2rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+  .stats dd.small { font-size: 1.1rem; padding-top: 8px; }
+  .chart { position: relative; height: 240px; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 32px; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 6px 0; border-bottom: 1px solid var(--line); }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; width: 4rem; }
+  td:first-child { overflow-wrap: anywhere; padding-right: 12px; }
+  .note { color: var(--muted); margin: 8px 0 0; font-size: .9rem; }
+  #msg { margin-top: 32px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>สถิติการเข้าชม</h1>
+    <label>เดือน <select id="month" aria-label="เลือกเดือน"></select></label>
+  </header>
+
+  <p id="msg" hidden></p>
+
+  <div id="content" hidden>
+    <section>
+      <dl class="stats">
+        <div><dt>เข้าชมทั้งเดือน</dt><dd id="s-visits">0</dd></div>
+        <div><dt>ผู้เข้าชม (นับรายวัน)</dt><dd id="s-visitors">0</dd></div>
+        <div><dt>หน้าที่เปิดบ่อยที่สุด</dt><dd id="s-top" class="small">-</dd></div>
+      </dl>
+    </section>
+
+    <section>
+      <h2>รายเดือน</h2>
+      <div class="chart"><canvas id="monthChart" role="img" aria-label="กราฟจำนวนการเข้าชมรายเดือน"></canvas></div>
+      <p class="note">คลิกแท่งกราฟเพื่อดูเดือนนั้น</p>
+    </section>
+
+    <section>
+      <h2 id="day-title">รายวัน</h2>
+      <div class="chart"><canvas id="dayChart" role="img" aria-label="กราฟจำนวนการเข้าชมรายวัน"></canvas></div>
+    </section>
+
+    <section class="cols">
+      <div>
+        <h2>หน้าที่เปิด</h2>
+        <table><tbody id="paths"></tbody></table>
+      </div>
+      <div>
+        <h2>มาจากเว็บไหน</h2>
+        <table><tbody id="refs"></tbody></table>
+      </div>
+      <div>
+        <h2>ประเทศ</h2>
+        <table><tbody id="countries"></tbody></table>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const fmt = (n) => n.toLocaleString("th-TH");
+  const label = (m) => new Date(m + "-01T00:00:00").toLocaleDateString("th-TH-u-ca-gregory", { month: "long", year: "numeric" });
+
+  let data, keys, current, monthChart, dayChart;
+
+  function showMsg(text) {
+    $("msg").textContent = text;
+    $("msg").hidden = false;
+    $("content").hidden = true;
+  }
+
+  function fillTable(tbody, obj, limit) {
+    tbody.replaceChildren();
+    Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, limit).forEach(([name, n]) => {
+      const tr = document.createElement("tr");
+      const a = document.createElement("td"); a.textContent = name;
+      const b = document.createElement("td"); b.textContent = fmt(n);
+      tr.append(a, b);
+      tbody.append(tr);
+    });
+  }
+
+  function draw() {
+    const m = data.months[current];
+    const [y, mo] = current.split("-").map(Number);
+    const daysInMonth = new Date(y, mo, 0).getDate();
+    const dayLabels = Array.from({ length: daysInMonth }, (_, i) => String(i + 1));
+    const dayValues = dayLabels.map((d) => m.days[`${current}-${d.padStart(2, "0")}`] || 0);
+
+    $("s-visits").textContent = fmt(m.visits);
+    $("s-visitors").textContent = fmt(m.visitors);
+    const topPath = Object.entries(m.paths).sort((a, b) => b[1] - a[1])[0];
+    $("s-top").textContent = topPath ? topPath[0] : "-";
+    $("day-title").textContent = "รายวัน: " + label(current);
+    fillTable($("paths"), m.paths, 10);
+    fillTable($("refs"), m.refs, 10);
+    fillTable($("countries"), m.countries, 10);
+
+    const accent = css("--accent"), soft = css("--accent-soft"), muted = css("--muted"), line = css("--line");
+    const scales = {
+      x: { ticks: { color: muted }, grid: { display: false } },
+      y: { beginAtZero: true, ticks: { color: muted, precision: 0 }, grid: { color: line } },
+    };
+
+    monthChart?.destroy();
+    monthChart = new Chart($("monthChart"), {
+      type: "bar",
+      data: {
+        labels: keys.map(label),
+        datasets: [{ data: keys.map((k) => data.months[k].visits), backgroundColor: keys.map((k) => (k === current ? accent : soft)) }],
+      },
+      options: {
+        maintainAspectRatio: false, scales, plugins: { legend: { display: false } },
+        onClick: (_, els) => { if (els.length) select(keys[els[0].index]); },
+      },
+    });
+
+    dayChart?.destroy();
+    dayChart = new Chart($("dayChart"), {
+      type: "bar",
+      data: { labels: dayLabels, datasets: [{ data: dayValues, backgroundColor: accent }] },
+      options: { maintainAspectRatio: false, scales, plugins: { legend: { display: false } } },
+    });
+  }
+
+  function select(m) {
+    current = m;
+    $("month").value = m;
+    draw();
+  }
+
+  async function load() {
+    try {
+      const res = await fetch("/api/dashboard", { credentials: "same-origin" });
+      if (!res.ok || !(res.headers.get("content-type") || "").includes("json")) throw new Error("bad response");
+      data = await res.json();
+    } catch {
+      showMsg("โหลดข้อมูลไม่ได้ ลอง login ใหม่ที่ /auth/login แล้วเปิดหน้านี้อีกครั้ง");
+      return;
+    }
+    keys = Object.keys(data.months).sort();
+    if (!keys.length) {
+      showMsg("ยังไม่มีข้อมูล เปิดหน้าเว็บอื่นของไซต์สักครั้งแล้วกลับมารีเฟรชหน้านี้");
+      return;
+    }
+    $("month").replaceChildren(...keys.slice().reverse().map((k) => new Option(label(k), k)));
+    $("month").addEventListener("change", (e) => select(e.target.value));
+    $("content").hidden = false;
+    select(keys[keys.length - 1]);
+  }
+
+  load();
+</script>
+</body>
+</html>
